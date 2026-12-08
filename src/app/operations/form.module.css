@@ -4,6 +4,65 @@
   border-radius: var(--ui-radius-sm);
 }
 
+/* En mobile la tabla de 9+ columnas no entra: se cambia a una tarjeta por cliente, con sus
+   propios labels, hasta el breakpoint lg (el mismo en el que el resto del formulario pasa a dos
+   columnas). De ahí para arriba vuelve a ser la tabla de siempre, sin cambiar el cálculo ni la
+   validación. */
+.linesTableWrap {
+  display: none;
+}
+
+.lineCards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-12);
+  padding: var(--ui-space-12);
+}
+
+.lineCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-8);
+  padding: var(--ui-space-12);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+}
+
+.lineCardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-8);
+  padding-bottom: var(--ui-space-4);
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.lineCardTitle {
+  font-weight: var(--ui-fw-semibold);
+  color: var(--ui-text);
+}
+
+.lineCardPair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ui-space-8) var(--ui-space-12);
+}
+
+.lineCardPaid {
+  padding-top: var(--ui-space-4);
+}
+
+@media (min-width: 992px) {
+  .linesTableWrap {
+    display: block;
+  }
+
+  .lineCards {
+    display: none;
+  }
+}
+
 .lineActions {
   display: flex;
   align-items: center;

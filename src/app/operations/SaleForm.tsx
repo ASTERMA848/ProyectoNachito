@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, isValidElement, useMemo, useRef, useState, type ReactNode } from "react";
 import useSWR from "swr";
 import { useRouter } from "next/navigation";
 import { ArrowLeftRight, BookOpen, Lock, Plus, Trash2 } from "lucide-react";
@@ -511,6 +511,19 @@ export function SaleForm({ detail, initialType, contacts, onCreateContact, curre
     });
   }
 
+  // Tarjeta mobile de una línea: reusa el mismo render() de cada columna (misma lógica, mismos
+  // datos), solo que con un label propio en vez de un encabezado de tabla compartido.
+  const lineColumnByKey = (key: string) => lineColumns.find((column) => column.key === key)!;
+  const cardField = (key: string, line: Line, layout?: "stacked" | "inline") => {
+    const column = lineColumnByKey(key);
+    const content = column.render!(line);
+    return editable && isValidElement(content) ? (
+      <Field label={column.label} layout={layout}>{content}</Field>
+    ) : (
+      <ReadonlyField label={column.label}>{content}</ReadonlyField>
+    );
+  };
+
   const typeLabel = OPERATION_TYPES[values.type] ?? "Venta";
   const title = op?.operationNumber ?? (values.type === "SINGLE_SALE" ? "Nueva venta 1 a 1" : "Nueva venta distribuida");
 
@@ -716,7 +729,45 @@ export function SaleForm({ detail, initialType, contacts, onCreateContact, curre
             </ul>
           )}
           <div className={styles.lines}>
-            <DataTable caption="Clientes de la venta" columns={lineColumns} rowKey={(line) => line.key} rows={values.lines} resizableColumns />
+            <div className={styles.linesTableWrap}>
+              <DataTable caption="Clientes de la venta" columns={lineColumns} rowKey={(line) => line.key} rows={values.lines} resizableColumns />
+            </div>
+            <div className={styles.lineCards}>
+              {values.lines.map((line) => (
+                <article key={line.key} className={styles.lineCard}>
+                  <header className={styles.lineCardHeader}>
+                    <span className={styles.lineCardTitle}>
+                      {values.type === "SINGLE_SALE" ? "Cliente" : `Cliente ${values.lines.indexOf(line) + 1}`}
+                    </span>
+                    {editable && values.type === "DISTRIBUTED_SALE" && (
+                      <IconButton
+                        icon={<Trash2 size={iconSize.sm} />}
+                        label={`Quitar la línea ${values.lines.indexOf(line) + 1}`}
+                        size="sm"
+                        disabled={values.lines.length === 1}
+                        onClick={() => setValues((current) => ({ ...current, lines: current.lines.filter((item) => item.key !== line.key) }))}
+                      />
+                    )}
+                  </header>
+                  {cardField("client", line)}
+                  {cardField("amount", line)}
+                  <div className={styles.lineCardPair}>
+                    {cardField("providerRate", line)}
+                    {cardField("providerCurrency", line)}
+                  </div>
+                  <div className={styles.lineCardPair}>
+                    {cardField("rate", line)}
+                    {cardField("clientCurrency", line)}
+                  </div>
+                  <div className={styles.lineCardPair}>
+                    {cardField("debe", line)}
+                    {cardField("haber", line)}
+                  </div>
+                  {cardField("notes", line)}
+                  <div className={styles.lineCardPaid}>{cardField("paid", line, "inline")}</div>
+                </article>
+              ))}
+            </div>
             <div className={styles.lineActions}>
               {editable && values.type === "DISTRIBUTED_SALE" ? (
                 <Button variant="link" icon={<Plus size={iconSize.sm} />} onClick={() => setValues((current) => ({ ...current, lines: [...current.lines, newLine(values.currencyId)] }))}>
