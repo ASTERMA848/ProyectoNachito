@@ -1,6 +1,7 @@
 "use client";
 
-import { forwardRef, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { forwardRef, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import { ChevronDown, Plus } from "lucide-react";
 import { cx } from "./cx";
 import { iconSize } from "./tokens.generated";
@@ -44,6 +45,26 @@ export const Combobox = forwardRef<HTMLInputElement, ComboboxProps>(function Com
   const [active, setActive] = useState(0);
   const [creating, setCreating] = useState(false);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const rootRef = useRef<HTMLSpanElement>(null);
+  const [menuRect, setMenuRect] = useState<{ top: number; left: number; width: number } | null>(null);
+
+  // El desplegable se porta fuera de la tabla o el diálogo: si quedara adentro, cualquier ancestro
+  // con scroll propio (una tabla de columnas redimensionables, el cuerpo de un diálogo) lo recorta
+  // y queda invisible aunque siga "abierto". Con position: fixed y portado, nada lo recorta.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const updateRect = () => {
+      const rect = rootRef.current?.getBoundingClientRect();
+      if (rect) setMenuRect({ top: rect.bottom, left: rect.left, width: rect.width });
+    };
+    updateRect();
+    window.addEventListener("scroll", updateRect, true);
+    window.addEventListener("resize", updateRect);
+    return () => {
+      window.removeEventListener("scroll", updateRect, true);
+      window.removeEventListener("resize", updateRect);
+    };
+  }, [open]);
 
   // Mientras no se escribe, el campo muestra la opción elegida.
   const query = text ?? "";
@@ -95,8 +116,49 @@ export const Combobox = forwardRef<HTMLInputElement, ComboboxProps>(function Com
 
   const optionId = (index: number) => `${listId}-opt-${index}`;
 
+  const menu = open && menuRect && typeof document !== "undefined" && createPortal(
+    <ul
+      id={listId}
+      role="listbox"
+      className={styles.list}
+      style={{ position: "fixed", top: menuRect.top, left: menuRect.left, width: menuRect.width }}
+    >
+      {results.map((option, index) => (
+        <li
+          key={option.id}
+          id={optionId(index)}
+          role="option"
+          aria-selected={option.id === value}
+          className={cx(styles.option, index === active && styles.active)}
+          onMouseDown={(event) => event.preventDefault()}
+          onMouseEnter={() => setActive(index)}
+          onClick={() => void choose(option.id)}
+        >
+          <span className={styles.label}>{option.label}</span>
+          {option.detail && <span className={styles.detail}>{option.detail}</span>}
+        </li>
+      ))}
+      {canCreate && (
+        <li
+          id={optionId(results.length)}
+          role="option"
+          aria-selected={false}
+          className={cx(styles.option, styles.create, active === results.length && styles.active)}
+          onMouseDown={(event) => event.preventDefault()}
+          onMouseEnter={() => setActive(results.length)}
+          onClick={() => void choose(CREATE)}
+        >
+          <Plus size={iconSize.sm} aria-hidden="true" />
+          <span>Crear «{query.trim()}»</span>
+        </li>
+      )}
+      {!items.length && <li className={styles.empty}>Sin resultados</li>}
+    </ul>,
+    rootRef.current?.closest("dialog") ?? document.body,
+  );
+
   return (
-    <span className={styles.root}>
+    <span className={styles.root} ref={rootRef}>
       <input
         {...aria}
         ref={ref}
@@ -127,40 +189,7 @@ export const Combobox = forwardRef<HTMLInputElement, ComboboxProps>(function Com
         onKeyDown={onKeyDown}
       />
       <ChevronDown size={iconSize.sm} className={styles.icon} aria-hidden="true" />
-      {open && (
-        <ul id={listId} role="listbox" className={styles.list}>
-          {results.map((option, index) => (
-            <li
-              key={option.id}
-              id={optionId(index)}
-              role="option"
-              aria-selected={option.id === value}
-              className={cx(styles.option, index === active && styles.active)}
-              onMouseDown={(event) => event.preventDefault()}
-              onMouseEnter={() => setActive(index)}
-              onClick={() => void choose(option.id)}
-            >
-              <span className={styles.label}>{option.label}</span>
-              {option.detail && <span className={styles.detail}>{option.detail}</span>}
-            </li>
-          ))}
-          {canCreate && (
-            <li
-              id={optionId(results.length)}
-              role="option"
-              aria-selected={false}
-              className={cx(styles.option, styles.create, active === results.length && styles.active)}
-              onMouseDown={(event) => event.preventDefault()}
-              onMouseEnter={() => setActive(results.length)}
-              onClick={() => void choose(CREATE)}
-            >
-              <Plus size={iconSize.sm} aria-hidden="true" />
-              <span>Crear «{query.trim()}»</span>
-            </li>
-          )}
-          {!items.length && <li className={styles.empty}>Sin resultados</li>}
-        </ul>
-      )}
+      {menu}
     </span>
   );
 });
