@@ -770,9 +770,23 @@ export function SaleForm({ detail, initialType, contacts, onCreateContact, curre
             </div>
             <div className={styles.lineActions}>
               {editable && values.type === "DISTRIBUTED_SALE" ? (
-                <Button variant="link" icon={<Plus size={iconSize.sm} />} onClick={() => setValues((current) => ({ ...current, lines: [...current.lines, newLine(values.currencyId)] }))}>
-                  Agregar cliente
-                </Button>
+                <span className={styles.lineActionButtons}>
+                  <Button variant="link" icon={<Plus size={iconSize.sm} />} onClick={() => setValues((current) => ({ ...current, lines: [...current.lines, newLine(values.currencyId)] }))}>
+                    Agregar cliente
+                  </Button>
+                  <Button
+                    variant="link"
+                    icon={<Plus size={iconSize.sm} />}
+                    onClick={() =>
+                      setValues((current) => ({
+                        ...current,
+                        lines: [...current.lines, ...Array.from({ length: 10 }, () => newLine(values.currencyId))],
+                      }))
+                    }
+                  >
+                    Agregar 10 filas
+                  </Button>
+                </span>
               ) : (
                 <span />
               )}

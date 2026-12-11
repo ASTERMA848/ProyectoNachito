@@ -69,6 +69,14 @@
   justify-content: space-between;
   gap: var(--ui-space-12);
   padding: var(--ui-space-8) var(--ui-space-12);
+  flex-wrap: wrap;
+}
+
+.lineActionButtons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ui-space-4) var(--ui-space-16);
 }
 
 .lineErrors {
