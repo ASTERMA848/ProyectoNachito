@@ -80,6 +80,12 @@ const todayText = () => {
 let lineSequence = 0;
 const newLine = (destCurrencyId: string): Line => ({ key: `new-${++lineSequence}`, clientId: "", amount: "", providerExchangeRate: "", destCurrencyId, clientCurrencyId: destCurrencyId, exchangeRate: "", isPaid: false, observations: "", frozenRealProfitRate: null });
 
+// Fila del panel "Pago a proveedor": no forma parte de la venta, es una acción de tesorería
+// aparte que se efectúa al toque, fila por fila.
+type PayRow = { key: string; currencyId: string; amount: string; busy: boolean };
+let paySequence = 0;
+const newPayRow = (): PayRow => ({ key: `pay-${++paySequence}`, currencyId: "", amount: "", busy: false });
+
 function valuesFrom(detail: OperationDetailResponse | undefined, type: SaleType, arsId: string): Values {
   const op = detail?.operation;
   if (!op) {
@@ -158,6 +164,7 @@ export function SaleForm({ detail, initialType, contacts, onCreateContact, curre
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [bulkLineCount, setBulkLineCount] = useState("10");
+  const [payRows, setPayRows] = useState<PayRow[]>(() => [newPayRow()]);
 
   // Si llega otra versión del registro (después de guardar), el formulario vuelve a partir de ella.
   const [source, setSource] = useState(initial);
@@ -174,6 +181,43 @@ export function SaleForm({ detail, initialType, contacts, onCreateContact, curre
   const canWrite = can(user, "operations.write");
   const canReopen = can(user, "operations.reopen");
   const editable = canWrite && (!completed || (canReopen && unlocked));
+  const canPayProvider = can(user, "treasury.write");
+
+  // El Debe se le puede ir saldando al proveedor en cualquier momento, incluso mientras se sigue
+  // editando la venta: es una acción de tesorería aparte, no parte de "Registrar venta"/"Guardar".
+  const providerDebts = useSWR<{ accounts: { id: string; balance: number; currency: { id: string; code: string; symbol?: string; decimals: number } }[] }>(
+    canPayProvider && values.providerId ? `/api/accounts?filter=contact:${values.providerId}&filter=sign:positive` : null,
+    fetchList,
+  );
+  const providerDebtOptions = providerDebts.data?.accounts ?? [];
+
+  const setPayRow = (key: string, change: Partial<PayRow>) =>
+    setPayRows((current) => current.map((row) => (row.key === key ? { ...row, ...change } : row)));
+  const addPayRow = () => setPayRows((current) => [...current, newPayRow()]);
+  const removePayRow = (key: string) => setPayRows((current) => (current.length > 1 ? current.filter((row) => row.key !== key) : current));
+
+  const payProvider = async (row: PayRow) => {
+    const amount = parseLocaleNumber(row.amount);
+    if (!row.currencyId || !(amount > 0)) {
+      notify("Elegí la moneda y un importe mayor a cero", "warning");
+      return;
+    }
+    setPayRow(row.key, { busy: true });
+    const response = await fetch("/api/treasury/provider-payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ providerId: values.providerId, currencyId: row.currencyId, amount }),
+    }).catch(() => null);
+    const data = await response?.json().catch(() => ({}));
+    if (!response?.ok) {
+      setPayRow(row.key, { busy: false });
+      notify("No se pudo registrar el pago", "danger", data?.error || "Probá de nuevo en un momento.");
+      return;
+    }
+    notify("Pago a proveedor registrado", "success");
+    providerDebts.mutate();
+    setPayRows((current) => (current.length > 1 ? current.filter((item) => item.key !== row.key) : [newPayRow()]));
+  };
 
   const clientChoices = (selected: string) => contactChoices(contacts, "isClient", selected);
   const headerCurrency = currencies.find((item) => item.id === values.currencyId);
@@ -712,6 +756,70 @@ export function SaleForm({ detail, initialType, contacts, onCreateContact, curre
               <ReadonlyField label="—">Cargá al menos una línea con montos y cotizaciones válidas.</ReadonlyField>
             )}
           </FormGroup>
+
+          {values.providerId && canPayProvider && (
+            <FormGroup
+              title={
+                <>
+                  Pago a proveedor{" "}
+                  <HelpTip>
+                    Cancela (parte de) el Debe acumulado de este proveedor, directo de la caja de esa moneda, 1 a 1 (sin
+                    cotización). Se efectúa en el momento, fila por fila; no hace falta guardar la venta. Para pagar con USDT
+                    comprado en la grilla diaria cuando el Debe está en otra moneda, usá &quot;Pagar a proveedor con
+                    USDT&quot; desde Tesorería.
+                  </HelpTip>
+                </>
+              }
+            >
+              {providerDebts.data && providerDebtOptions.length === 0 ? (
+                <ReadonlyField label="—">Este proveedor no tiene Debe pendiente.</ReadonlyField>
+              ) : (
+                payRows.map((row, index) => (
+                  <div key={row.key} className={styles.payRow}>
+                    <Field label="Moneda" layout="inline">
+                      <Select
+                        aria-label={`Moneda del pago ${index + 1}`}
+                        value={row.currencyId}
+                        disabled={row.busy}
+                        onChange={(event) => setPayRow(row.key, { currencyId: event.target.value })}
+                      >
+                        <option value="">{providerDebts.data ? "Elegí la moneda" : "Cargando..."}</option>
+                        {providerDebtOptions.map((account) => (
+                          <option key={account.currency.id} value={account.currency.id}>
+                            {account.currency.code} ({formatAmount(account.balance, account.currency.code, account.currency.decimals)})
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                    <Field label="Monto" layout="inline">
+                      <MoneyInput
+                        aria-label={`Monto del pago ${index + 1}`}
+                        symbol={providerDebtOptions.find((account) => account.currency.id === row.currencyId)?.currency.symbol || "$"}
+                        value={row.amount}
+                        disabled={row.busy}
+                        onChange={(event) => setPayRow(row.key, { amount: event.target.value })}
+                      />
+                    </Field>
+                    <Button size="sm" variant="primary" loading={row.busy} onClick={() => payProvider(row)}>
+                      Pagar
+                    </Button>
+                    {payRows.length > 1 && (
+                      <IconButton
+                        icon={<Trash2 size={iconSize.sm} />}
+                        label={`Quitar fila de pago ${index + 1}`}
+                        size="sm"
+                        disabled={row.busy}
+                        onClick={() => removePayRow(row.key)}
+                      />
+                    )}
+                  </div>
+                ))
+              )}
+              <Button variant="link" icon={<Plus size={iconSize.sm} />} onClick={addPayRow}>
+                Agregar
+              </Button>
+            </FormGroup>
+          )}
         </FormGroups>
 
         <Tabs

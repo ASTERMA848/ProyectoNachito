@@ -90,6 +90,20 @@
   text-align: center;
 }
 
+.payRow {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--ui-space-8) var(--ui-space-12);
+  padding-bottom: var(--ui-space-8);
+}
+
+.payRow > :first-child,
+.payRow > :nth-child(2) {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
 .lineErrors {
   margin: 0 0 var(--ui-space-8);
   padding: var(--ui-space-8) var(--ui-space-12) var(--ui-space-8) var(--ui-space-24);
