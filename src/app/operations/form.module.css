@@ -79,6 +79,17 @@
   gap: var(--ui-space-4) var(--ui-space-16);
 }
 
+.bulkAdd {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-8);
+}
+
+.bulkAdd input {
+  width: 4ch;
+  text-align: center;
+}
+
 .lineErrors {
   margin: 0 0 var(--ui-space-8);
   padding: var(--ui-space-8) var(--ui-space-12) var(--ui-space-8) var(--ui-space-24);

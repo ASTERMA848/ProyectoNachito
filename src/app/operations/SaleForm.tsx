@@ -66,6 +66,9 @@ const SALE_STEPS = [
   { id: "COMPLETED", label: "Completada" },
 ];
 
+// Tope para "Agregar filas": evita que un número mal escrito (o pegado) cree miles de líneas vacías.
+const MAX_BULK_LINES = 50;
+
 const pad = (value: number) => String(value).padStart(2, "0");
 const todayText = () => {
   const { year, month, day } = agencyToday();
@@ -154,6 +157,7 @@ export function SaleForm({ detail, initialType, contacts, onCreateContact, curre
   const [unlocked, setUnlocked] = useState(false);
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [bulkLineCount, setBulkLineCount] = useState("10");
 
   // Si llega otra versión del registro (después de guardar), el formulario vuelve a partir de ella.
   const [source, setSource] = useState(initial);
@@ -774,18 +778,26 @@ export function SaleForm({ detail, initialType, contacts, onCreateContact, curre
                   <Button variant="link" icon={<Plus size={iconSize.sm} />} onClick={() => setValues((current) => ({ ...current, lines: [...current.lines, newLine(values.currencyId)] }))}>
                     Agregar cliente
                   </Button>
-                  <Button
-                    variant="link"
-                    icon={<Plus size={iconSize.sm} />}
-                    onClick={() =>
-                      setValues((current) => ({
-                        ...current,
-                        lines: [...current.lines, ...Array.from({ length: 10 }, () => newLine(values.currencyId))],
-                      }))
-                    }
-                  >
-                    Agregar 10 filas
-                  </Button>
+                  <span className={styles.bulkAdd}>
+                    <NumberInput
+                      aria-label="Cuántas filas agregar"
+                      value={bulkLineCount}
+                      onChange={(event) => setBulkLineCount(event.target.value)}
+                    />
+                    <Button
+                      variant="link"
+                      icon={<Plus size={iconSize.sm} />}
+                      onClick={() => {
+                        const count = Math.min(MAX_BULK_LINES, Math.max(1, Math.trunc(parseLocaleNumber(bulkLineCount)) || 1));
+                        setValues((current) => ({
+                          ...current,
+                          lines: [...current.lines, ...Array.from({ length: count }, () => newLine(values.currencyId))],
+                        }));
+                      }}
+                    >
+                      Agregar filas
+                    </Button>
+                  </span>
                 </span>
               ) : (
                 <span />
