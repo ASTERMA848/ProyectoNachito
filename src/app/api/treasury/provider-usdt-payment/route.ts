@@ -11,9 +11,10 @@ import { dateOnlyRange } from "@/lib/agency-time";
 
 export const dynamic = "force-dynamic";
 
-// Pago a un proveedor con USDT comprado en la grilla diaria: cancela (parte de) su Debe en la
-// cuenta corriente y saca ese importe de la caja de USDT. Se modela igual que una compra de USDT,
-// pero además toca la Account del proveedor.
+// Pago a un proveedor desde Tesorería: cancela (parte de) su Debe en la cuenta corriente y saca el
+// pago de la caja elegida (por defecto la de USDT comprado en la grilla diaria). Si la caja está en
+// otra moneda que el Debe, los dos importes vienen del cliente (con la cotización ya aplicada); si
+// es la misma moneda, tienen que coincidir (1 a 1).
 export async function POST(req: NextRequest) {
   try {
     const user = await requireAuth();
@@ -36,13 +37,15 @@ export async function POST(req: NextRequest) {
     const providerId = typeof input.providerId === "string" ? input.providerId.trim() : "";
     const debtCurrencyId = typeof input.debtCurrencyId === "string" ? input.debtCurrencyId.trim() : "";
     const debtAmount = positiveDecimal(input.debtAmount);
-    const usdtAmount = positiveDecimal(input.usdtAmount);
+    // "usdtAmount" se sigue aceptando por compatibilidad con la versión anterior del diálogo.
+    const usdtAmount = positiveDecimal(input.payAmount ?? input.usdtAmount);
+    const treasuryAccountId = typeof input.treasuryAccountId === "string" ? input.treasuryAccountId.trim() : "";
     const reason = typeof input.reason === "string" ? input.reason.trim() : "";
 
     if (!providerId) throw new TreasuryError("Seleccioná el proveedor.");
     if (!debtCurrencyId) throw new TreasuryError("Seleccioná en qué moneda se cancela el Debe.");
     if (!debtAmount) throw new TreasuryError("El importe a saldar debe ser mayor a cero.");
-    if (!usdtAmount) throw new TreasuryError("La cantidad de USDT a entregar debe ser mayor a cero.");
+    if (!usdtAmount) throw new TreasuryError("El importe a pagar debe ser mayor a cero.");
 
     const result = await prisma.$transaction(async (tx) => {
       await lockAccountingWrites(tx);
@@ -53,14 +56,20 @@ export async function POST(req: NextRequest) {
         tx.contact.findFirst({ where: { id: providerId, deletedAt: null, isProvider: true } }),
         tx.currency.findFirst({ where: { id: debtCurrencyId, isActive: true } }),
         tx.treasuryAccount.findFirst({
-          where: { isActive: true, currency: { code: "USDT", isActive: true } },
+          where: treasuryAccountId
+            ? { id: treasuryAccountId, isActive: true, currency: { isActive: true } }
+            : { isActive: true, currency: { code: "USDT", isActive: true } },
           include: { currency: true },
           orderBy: [{ createdAt: "asc" }, { id: "asc" }],
         }),
       ]);
       if (!provider) throw new TreasuryError("Proveedor no encontrado.");
       if (!debtCurrency) throw new TreasuryError("La moneda del Debe no existe o está inactiva.");
-      if (!usdtAccountRow) throw new TreasuryError("No hay una caja de USDT activa.");
+      if (!usdtAccountRow) throw new TreasuryError(treasuryAccountId ? "La caja elegida no existe o está inactiva." : "No hay una caja de USDT activa.");
+      const payCode = usdtAccountRow.currency.code;
+      if (usdtAccountRow.currencyId === debtCurrencyId && !usdtAmount.eq(debtAmount)) {
+        throw new TreasuryError("Si pagás en la misma moneda del Debe, el importe pagado tiene que ser igual al que se salda.");
+      }
 
       if (debtAmount.decimalPlaces() > debtCurrency.decimals || usdtAmount.decimalPlaces() > usdtAccountRow.currency.decimals) {
         throw new TreasuryError("Cada importe debe respetar los decimales de su moneda.");
@@ -76,17 +85,18 @@ export async function POST(req: NextRequest) {
         data: { balance: { decrement: usdtAmount } },
       });
       if (updatedUsdtCount.count !== 1) {
-        throw new TreasuryError("La caja de USDT no tiene saldo suficiente para este pago.", 409);
+        throw new TreasuryError(`La caja ${usdtAccountRow.name} no tiene saldo suficiente para este pago.`, 409);
       }
 
       const opNumber = await nextOperationNumber(tx);
-      const rate = debtAmount.dividedBy(usdtAmount).toDecimalPlaces(8);
-      const concept = `Pago a proveedor en USDT (${provider.name} ${provider.lastname ?? ""})`.trim();
+      // Se guarda como se cotiza en la agencia: pesos por cada unidad de la otra moneda.
+      const rate = (payCode === "ARS" ? usdtAmount.dividedBy(debtAmount) : debtAmount.dividedBy(usdtAmount)).toDecimalPlaces(8);
+      const concept = `Pago a proveedor en ${payCode} (${provider.name} ${provider.lastname ?? ""})`.trim();
 
       const operation = await tx.operation.create({
         data: {
           operationNumber: opNumber,
-          type: "PROVIDER_USDT_PAYMENT",
+          type: payCode === "USDT" ? "PROVIDER_USDT_PAYMENT" : "PROVIDER_PAYMENT",
           providerId,
           originCurrencyId: usdtAccountRow.currencyId,
           destCurrencyId: debtCurrencyId,
@@ -105,7 +115,7 @@ export async function POST(req: NextRequest) {
       const transaction = await tx.transaction.create({
         data: {
           accountId: account.id, operationId: operation.id, debit: debtAmount, credit: 0,
-          balance: updatedAccount.balance, concept: `Pago a proveedor en USDT (Op: ${opNumber})`,
+          balance: updatedAccount.balance, concept: `Pago a proveedor en ${payCode} (Op: ${opNumber})`,
           observations: reason || undefined, date: now,
         },
       });
@@ -126,7 +136,7 @@ export async function POST(req: NextRequest) {
         action: "CREATE",
         entity: "ProviderUsdtPayment",
         entityId: operation.id,
-        newValues: JSON.stringify(monetaryJson({ providerId, debtCurrencyId, debtAmount, usdtAmount, rate, reason,
+        newValues: JSON.stringify(monetaryJson({ providerId, debtCurrencyId, debtAmount, treasuryAccountId: usdtAccountRow.id, payCurrency: payCode, payAmount: usdtAmount, rate, reason,
           accountBalanceAfter: updatedAccount.balance, usdtBalanceAfter: updatedUsdtAccount.balance })),
       }, tx);
 
