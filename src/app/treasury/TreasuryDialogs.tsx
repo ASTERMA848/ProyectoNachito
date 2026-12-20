@@ -319,22 +319,29 @@ export function UsdtPurchaseDialog({ open, boxes, onClose, onSaved }: { open: bo
   const usdtBox = boxes.find((box) => box.currency.code === "USDT" && box.currency.isActive);
   const available = boxes.filter((box) => box.currency.isActive && box.id !== usdtBox?.id);
   const origin = available.find((box) => box.id === originId);
+  // Con dólares el USDT no se compra a una cotización sino con una comisión: 10.000 USD al 3% son
+  // 9.700 USDT. Con cualquier otra moneda se sigue usando la cotización (moneda por cada USDT).
+  const byPercent = origin?.currency.code === "USD";
 
   const originValue = parseLocaleNumber(amount);
   const rateValue = parseLocaleNumber(rate);
   const usdtValue = parseLocaleNumber(usdtAmount);
 
-  const recompute = (nextAmount: string, nextRate: string) => {
+  const recompute = (nextAmount: string, nextRate: string, percent = byPercent) => {
     const rateNumber = parseLocaleNumber(nextRate);
-    if (!(rateNumber > 0)) return;
-    const quotient = parseLocaleNumber(nextAmount) / rateNumber;
-    if (validAmount(quotient)) setUsdtAmount(quotient.toFixed(2).replace(".", ","));
+    const amountNumber = parseLocaleNumber(nextAmount);
+    const result = percent
+      ? rateNumber >= 0 && rateNumber < 100 ? amountNumber * (1 - rateNumber / 100) : NaN
+      : rateNumber > 0 ? amountNumber / rateNumber : NaN;
+    if (validAmount(result)) setUsdtAmount(result.toFixed(2).replace(".", ","));
   };
 
   const errors = {
     origin: origin ? undefined : "Elegí con qué caja pagás",
     amount: !validAmount(originValue) ? "Escribí un importe mayor a cero" : origin && originValue > origin.balance ? "Supera el saldo de la caja" : undefined,
-    rate: !validAmount(rateValue) ? "Escribí la cotización" : undefined,
+    rate: byPercent
+      ? !(Number.isFinite(rateValue) && rateValue >= 0 && rateValue < 100) ? "Escribí la comisión (de 0 a menos de 100%)" : undefined
+      : !validAmount(rateValue) ? "Escribí la cotización" : undefined,
     usdtAmount: !validAmount(usdtValue) ? "Escribí la cantidad de USDT recibida" : undefined,
   };
 
@@ -384,7 +391,14 @@ export function UsdtPurchaseDialog({ open, boxes, onClose, onSaved }: { open: bo
         </p>
         {usdtBox && <p className={styles.muted}>Entra a: {boxLabel(usdtBox)} ({formatAmount(usdtBox.balance, usdtBox.currency.code, usdtBox.currency.decimals)})</p>}
         <Field label="Pagás con" required error={error("origin")}>
-          <Select value={originId} onChange={(event) => setOriginId(event.target.value)}>
+          <Select
+            value={originId}
+            onChange={(event) => {
+              setOriginId(event.target.value);
+              setRate("");
+              setUsdtAmount("");
+            }}
+          >
             <option value="">Elegí la caja</option>
             {available.map((box) => (
               <option key={box.id} value={box.id}>
@@ -403,7 +417,12 @@ export function UsdtPurchaseDialog({ open, boxes, onClose, onSaved }: { open: bo
             }}
           />
         </Field>
-        <Field label={`Cotización (${origin?.currency.code ?? "moneda"} por cada USDT)`} required error={error("rate")}>
+        <Field
+          label={byPercent ? "Comisión (%)" : `Cotización (${origin?.currency.code ?? "moneda"} por cada USDT)`}
+          required
+          help={byPercent ? "Lo que se descuenta del importe pagado: 10.000 USD al 3% son 9.700 USDT." : undefined}
+          error={error("rate")}
+        >
           <NumberInput
             value={rate}
             onChange={(event) => {
@@ -412,7 +431,7 @@ export function UsdtPurchaseDialog({ open, boxes, onClose, onSaved }: { open: bo
             }}
           />
         </Field>
-        <Field label="USDT recibidos" required help="Se calcula con la cotización; podés corregirlo." error={error("usdtAmount")}>
+        <Field label="USDT recibidos" required help={`Se calcula con ${byPercent ? "la comisión" : "la cotización"}; podés corregirlo.`} error={error("usdtAmount")}>
           <MoneyInput symbol="USDT" value={usdtAmount} onChange={(event) => setUsdtAmount(event.target.value)} />
         </Field>
         <Field label="Motivo">
