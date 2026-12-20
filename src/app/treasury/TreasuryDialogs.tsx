@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import useSWR from "swr";
-import { Button, Combobox, Dialog, Field, MoneyInput, NumberInput, Select, TextArea } from "@/components/ui";
+import { Button, Combobox, Dialog, Field, MoneyInput, NumberInput, ReadonlyField, Select, TextArea } from "@/components/ui";
 import { HelpTip } from "@/components/shell/HelpTip";
 import { useUiFeedback } from "@/components/shell/UiFeedback";
 import { fetchList } from "@/components/shell/list-state";
@@ -463,7 +463,9 @@ export function PagarProveedorDialog({
     fetchList
   );
   const debtOptions = debts.data?.accounts ?? [];
-  const debtAccount = debtOptions.find((account) => account.currency.id === debtCurrencyId);
+  // Si el proveedor tiene Debe en una sola moneda, ya queda elegida: no hay nada que decidir.
+  const effectiveDebtCurrencyId = debtCurrencyId || (debtOptions.length === 1 ? debtOptions[0].currency.id : "");
+  const debtAccount = debtOptions.find((account) => account.currency.id === effectiveDebtCurrencyId);
   const sameAsUsdt = debtAccount?.currency.code === "USDT";
 
   const debtValue = parseLocaleNumber(debtAmount);
@@ -479,7 +481,7 @@ export function PagarProveedorDialog({
 
   const errors = {
     provider: providerId ? undefined : "Elegí el proveedor",
-    debtCurrency: providerId && !debtAccount ? "Elegí en qué moneda se cancela el Debe" : undefined,
+    debtCurrency: providerId && !debtAccount ? "Elegí qué deuda cancelás" : undefined,
     amount: !validAmount(debtValue) ? "Escribí un importe mayor a cero" : debtAccount && debtValue > debtAccount.balance ? "Supera el Debe de esta moneda" : undefined,
     rate: !sameAsUsdt && !validAmount(rateValue) ? "Escribí la cotización" : undefined,
     usdtAmount: !validAmount(usdtValue) ? "Escribí la cantidad de USDT a entregar" : undefined,
@@ -500,7 +502,7 @@ export function PagarProveedorDialog({
   const save = async () => {
     if (Object.values(errors).some(Boolean)) return setShowErrors(true);
     setBusy(true);
-    const result = await post("/api/treasury/provider-usdt-payment", { providerId, debtCurrencyId, debtAmount: debtValue, usdtAmount: usdtValue, reason });
+    const result = await post("/api/treasury/provider-usdt-payment", { providerId, debtCurrencyId: effectiveDebtCurrencyId, debtAmount: debtValue, usdtAmount: usdtValue, reason });
     setBusy(false);
     if (!result.ok) return notify("No se pudo registrar el pago", "danger", result.error || "Probá de nuevo en un momento.");
     notify("Pago a proveedor registrado", "success");
@@ -527,10 +529,11 @@ export function PagarProveedorDialog({
     >
       <div className={styles.dialogForm}>
         <p className={styles.muted}>
-          Cancela (parte de) el Debe acumulado del proveedor usando el USDT comprado en Tesorería.{" "}
+          El pago sale siempre en USDT, de la caja de USDT. Lo que elegís abajo es qué deuda del proveedor cancela ese
+          pago, que puede estar en pesos u otra moneda.{" "}
           <HelpTip>
-            Si el Debe de ese proveedor está en USDT, se entrega el mismo importe. Si está en otra moneda, hay que indicar
-            una cotización para saber cuánto USDT entregar.
+            Si el Debe de ese proveedor está en USDT, se entrega el mismo importe. Si está en otra moneda (por ejemplo
+            pesos), indicás a qué cotización le pagás y se calcula cuánto USDT entregar.
           </HelpTip>
         </p>
         {!fixed && (
@@ -549,13 +552,22 @@ export function PagarProveedorDialog({
             />
           </Field>
         )}
-        {providerId && !fixed && (
-          <Field label="Moneda del Debe" required error={error("debtCurrency")}>
-            <Select value={debtCurrencyId} onChange={(event) => { setDebtCurrencyId(event.target.value); setDebtAmount(""); setRate(""); setUsdtAmount(""); }}>
-              <option value="">{debts.data ? "Elegí la moneda" : "Cargando..."}</option>
+        <ReadonlyField label="Pagás con">USDT (sale de la caja de USDT)</ReadonlyField>
+        {providerId && !fixed && debts.data && debtOptions.length === 0 && (
+          <ReadonlyField label="Deuda a cancelar">Este proveedor no tiene Debe pendiente.</ReadonlyField>
+        )}
+        {providerId && !fixed && !(debts.data && debtOptions.length === 0) && (
+          <Field
+            label="Deuda a cancelar"
+            required
+            help="Es la moneda en la que le debés al proveedor, no la moneda con la que pagás."
+            error={error("debtCurrency")}
+          >
+            <Select value={effectiveDebtCurrencyId} onChange={(event) => { setDebtCurrencyId(event.target.value); setDebtAmount(""); setRate(""); setUsdtAmount(""); }}>
+              <option value="">{debts.data ? "Elegí qué deuda cancelás" : "Cargando..."}</option>
               {debtOptions.map((account) => (
                 <option key={account.currency.id} value={account.currency.id}>
-                  {account.currency.code} ({formatAmount(account.balance, account.currency.code, account.currency.decimals)})
+                  Debe en {account.currency.code}: {formatAmount(account.balance, account.currency.code, account.currency.decimals)}
                 </option>
               ))}
             </Select>
@@ -577,7 +589,7 @@ export function PagarProveedorDialog({
               <p className={styles.muted}>USDT a entregar: {formatAmount(debtValue || 0, "USDT", 2)}</p>
             ) : (
               <>
-                <Field label={`Cotización (USDT por cada ${debtAccount.currency.code})`} required error={error("rate")}>
+                <Field label={`Cotización (${debtAccount.currency.code} por cada USDT)`} required error={error("rate")}>
                   <NumberInput
                     value={rate}
                     onChange={(event) => {
